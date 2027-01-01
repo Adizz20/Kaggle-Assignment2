@@ -1,22 +1,17 @@
-%%writefile /content/Kaggle-Assignment2/src/train.py
 """Training script for crash detection model with resume capability."""
-import sys
 import pandas as pd
 import numpy as np
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
-from pathlib import Path
 from tqdm import tqdm
 from sklearn.metrics import roc_auc_score
 
-# Add src to path
-sys.path.append(str(Path(__file__).parent))
 
-from project.src.config import config
-from project.src.dataset import CrashVideoDataset
-from project.src.models import CrashR2Plus1D
-from project.src.utils import (
+from .config import config
+from .dataset import CrashVideoDataset
+from .models import CrashR2Plus1D
+from .utils import (
     set_seed, get_group_kfold_splits, save_checkpoint,
     AverageMeter, WarmupCosineScheduler
 )

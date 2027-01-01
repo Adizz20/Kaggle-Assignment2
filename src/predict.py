@@ -1,19 +1,15 @@
 """Inference script for crash detection model."""
-import sys
 import pandas as pd
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
-from pathlib import Path
 from tqdm import tqdm
 
-# Add src to path
-sys.path.append(str(Path(__file__).parent))
 
-from project.src.config import config
-from project.src.dataset import CrashVideoDataset
-from project.src.models import CrashR2Plus1D
-from project.src.utils import set_seed, load_checkpoint
+from .config import config
+from .dataset import CrashVideoDataset
+from .models import CrashR2Plus1D
+from .utils import set_seed, load_checkpoint
 
 
 @torch.no_grad()
@@ -88,6 +84,7 @@ def predict_fold(fold, test_dataset, config, device):
 
 
 def main():
+    config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     """Main inference function."""
     # Setup
     set_seed(config.seed)
