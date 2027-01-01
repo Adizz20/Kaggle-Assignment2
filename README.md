@@ -1,82 +1,48 @@
-# Kaggle Dashcam Crash Detection Pipeline
+# Dashcam crash detection
 
-PyTorch training and inference pipeline for binary crash detection from dashcam video clips.
+A PyTorch video classification pipeline for predicting whether a dashcam clip contains a crash. The model starts from a Kinetics-400 pretrained R(2+1)D-18 backbone and learns a binary classification head.
 
-## Evaluation Metric
-**ROC-AUC** (Area Under the Receiver Operating Characteristic Curve)
+[Video loader](src/dataset.py) · [Model](src/models/r2plus1d.py) · [Training](src/train.py) · [Inference](src/predict.py)
 
-## Dataset Structure
-- **Train clips**: 3,000 clips (1,500 crash, 1,500 non-crash)
-- **Test clips**: 1,750 clips
-- **Frame structure**: Each clip contains 30 JPEG frames (384×224 pixels)
-- **Group ID**: Paired crash/non-crash clips from the same scene (split using GroupKFold)
+## Why split by scene?
 
-## Architecture & Strategy
-- **Model**: R2Plus1D-18 (ResNet (2+1)D) pretrained on Kinetics-400
-- **Cross-Validation**: 5-Fold GroupKFold on `group_id` to prevent scene leakage
-- **Sampling**: 16 frames uniformly sampled during training, all 30 frames during validation/inference
-- **Augmentation**: RandomResizedCrop, RandomHorizontalFlip, ColorJitter (temporally consistent)
-- **Loss**: Binary Cross-Entropy with Label Smoothing (0.05)
-- **Optimizer**: AdamW with differential learning rates (1e-4 backbone, 5e-4 head)
-- **Scheduler**: CosineAnnealingLR with 3-epoch linear warmup
-- **Mixed Precision**: PyTorch AMP fp16 for RTX 4050 16GB VRAM efficiency
-- **Test-Time Augmentation (TTA)**: Original + horizontal flip averaging across 5 folds
+A crash clip and a non-crash clip can share the same background, road and camera. Placing them in different folds risks measuring scene recognition. The [split function](src/utils.py) uses GroupKFold on `group_id`, keeping related clips together across five folds. The evaluation metric is ROC-AUC.
 
-## Installation
+## Prepare the data
 
-```bash
-pip install -r requirements.txt
+Use the competition dataset separately. Each clip folder contains 30 JPEGs named frame_000.jpg through frame_029.jpg.
+
+```text
+crash_competition_data/
+  train/<clip_id>/frame_000.jpg
+  test/<clip_id>/frame_000.jpg
+  train_labels.csv       (clip_id, label, group_id)
+  sample_submission.csv  (clip_id, label)
 ```
 
-## Usage
+The competition split has 3,000 training clips and 1,750 test clips. The submission check expects exactly 1,750 rows.
 
-### 1. Training (5-Fold Cross-Validation)
+## Train and predict
 
-```bash
-python src/train.py
+Use a CUDA-capable machine with compatible PyTorch and torchvision builds. From the repository root in PowerShell, set the data path to your local directory.
+
+```powershell
+python -m pip install -r requirements.txt
+$env:CRASH_DATA_DIR = 'D:\datasets\crash_competition_data'
+python -m src.train
+python -m src.predict
 ```
 
-This will:
-- Create 5-Fold GroupKFold splits
-- Train R2Plus1D-18 on each fold with AMP fp16
-- Save best checkpoints to `checkpoints/fold_{0-4}_best.pth`
-- Save Out-Of-Fold (OOF) predictions to `outputs/oof_predictions.csv`
-- Report validation AUC per fold and overall OOF ROC-AUC
+The first run may download pretrained weights. [Configuration](src/config.py) defaults to 16 sampled frames during training and 30 during validation and inference. Reduce the batch size if GPU memory is limited.
 
-### 2. Inference & Submission Generation
+## Reading the outputs
 
-```bash
-python src/predict.py
-```
+| Artifact | Meaning |
+| --- | --- |
+| `checkpoints/fold_*_best.pth` | Best validation checkpoint saved for each fold |
+| `outputs/oof_predictions.csv` | Held-out predictions, labels and fold assignments |
+| `outputs/submission.csv` | Probabilities averaged across available folds and horizontal flip views |
 
-This will:
-- Load all 5 fold checkpoints
-- Run inference with Test-Time Augmentation (TTA) on the 1,750 test clips
-- Average predictions across all 5 folds
-- Save `outputs/submission.csv` in Kaggle-ready format
-- Validate prediction constraints (no NaNs, values in [0, 1])
+Training evaluates existing fold checkpoints and skips retraining those folds. Set `CRASH_CHECKPOINT_DIR` and `CRASH_OUTPUT_DIR` to fresh directories for an independent experiment. Prediction can use fewer than five checkpoints, so check the fold count in the log.
 
-## Project Structure
-
-```
-D:\omnirouter\
-├── crash_competition_data\        # Local dataset directory
-│   ├── train\                     # 3,000 clip folders
-│   ├── test\                      # 1,750 clip folders
-│   ├── train_labels.csv           # clip_id, label, group_id
-│   ├── sample_submission.csv      # clip_id, label
-│   └── clip_spec.yaml             # Frame specs
-├── src\
-│   ├── config.py                  # Paths, hyperparameters, video specs
-│   ├── dataset.py                 # CrashVideoDataset, temporal transforms
-│   ├── models\
-│   │   ├── __init__.py
-│   │   └── r2plus1d.py            # R2Plus1D-18 architecture with custom head
-│   ├── utils.py                   # GroupKFold, checkpointing, scheduler, seed
-│   ├── train.py                   # 5-fold CV training loop with AMP
-│   └── predict.py                 # 5-fold ensemble inference with TTA
-├── checkpoints\                   # Model weights (best per fold)
-├── outputs\                       # oof_predictions.csv, submission.csv
-├── requirements.txt
-└── README.md
-```
+For newly trained folds, the out-of-fold rows use the final validation pass, while the logged best fold score can refer to an earlier epoch. Run the training command again with all five saved checkpoints to evaluate the saved weights before comparing scores.
